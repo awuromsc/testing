@@ -15,21 +15,34 @@ from urllib.request import Request, urlopen
 BASE = Path(__file__).resolve().parent
 VIDEO = BASE / 'flowers.mp4'
 CAPTION = '<i>для тебя</i>'
-EMBEDDED_CARD = None
+ASSETS = {}
+PUBLIC = ('index.html','player.js','bloom.js','song.m4a',*(f'f{i}.png' for i in range(7)))
+
+
+def asset(name):
+    if name not in PUBLIC:
+        raise KeyError(name)
+    if name not in ASSETS:
+        ASSETS[name] = (BASE/'web'/name).read_bytes()
+    return ASSETS[name]
+
+
+def card_page(offline=False):
+    html = asset('index.html').decode('utf-8')
+    for name in ('bloom.js','player.js'):
+        html = html.replace(f'<script src="{name}"></script>',
+                            '<script>\n'+asset(name).decode('utf-8')+'\n</script>')
+    # Embed only the opening frames in the online shell. The rest can be cached.
+    for name in PUBLIC[3:]:
+        if not offline and name!='f0.png':
+            continue
+        mime='audio/mp4' if name.endswith('.m4a') else 'image/png'
+        html=html.replace(name,'data:'+mime+';base64,'+base64.b64encode(asset(name)).decode())
+    return html.encode('utf-8')
 
 
 def offline_card():
-    if EMBEDDED_CARD is not None:
-        return EMBEDDED_CARD
-    web = BASE / 'web'
-    html = (web/'index.html').read_text(encoding='utf-8')
-    for name in ('bloom.js','player.js'):
-        html = html.replace(f'<script src="{name}"></script>',
-                            '<script>\n'+(web/name).read_text(encoding='utf-8')+'\n</script>')
-    for name, mime in (('song.m4a','audio/mp4'),('petals.png','image/png')):
-        data = base64.b64encode((web/name).read_bytes()).decode()
-        html = html.replace(name, 'data:'+mime+';base64,'+data)
-    return html.encode('utf-8')
+    return card_page(offline=True)
 
 
 class ApiError(Exception):
