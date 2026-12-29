@@ -1,4 +1,5 @@
 """Telegram bot for the flower card. Python 3.10+, standard library only."""
+import base64
 import getpass
 import json
 import os
@@ -14,6 +15,21 @@ from urllib.request import Request, urlopen
 BASE = Path(__file__).resolve().parent
 VIDEO = BASE / 'flowers.mp4'
 CAPTION = '<i>для тебя</i>'
+EMBEDDED_CARD = None
+
+
+def offline_card():
+    if EMBEDDED_CARD is not None:
+        return EMBEDDED_CARD
+    web = BASE / 'web'
+    html = (web/'index.html').read_text(encoding='utf-8')
+    for name in ('bloom.js','player.js'):
+        html = html.replace(f'<script src="{name}"></script>',
+                            '<script>\n'+(web/name).read_text(encoding='utf-8')+'\n</script>')
+    for name, mime in (('song.m4a','audio/mp4'),('petals.png','image/png')):
+        data = base64.b64encode((web/name).read_bytes()).decode()
+        html = html.replace(name, 'data:'+mime+';base64,'+data)
+    return html.encode('utf-8')
 
 
 class ApiError(Exception):
@@ -39,9 +55,13 @@ class Telegram:
                 data = value if isinstance(value, str) else json.dumps(value)
                 chunks.append((f'--{boundary}\r\nContent-Disposition: form-data; '
                                f'name="{name}"\r\n\r\n{data}\r\n').encode())
-            chunks.extend([(f'--{boundary}\r\nContent-Disposition: form-data; name="video"; '
-                            'filename="flowers.mp4"\r\nContent-Type: video/mp4\r\n\r\n').encode(),
-                           upload.read_bytes(), f'\r\n--{boundary}--\r\n'.encode()])
+            if method == 'sendDocument':
+                field, name, mime, body = 'document', 'card.html', 'text/html', upload
+            else:
+                field, name, mime, body = 'video', 'flowers.mp4', 'video/mp4', upload.read_bytes()
+            chunks.extend([(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
+                            f'filename="{name}"\r\nContent-Type: {mime}\r\n\r\n').encode(),
+                           body, f'\r\n--{boundary}--\r\n'.encode()])
             content = b''.join(chunks)
         req = Request(self.url + method, data=content, headers={'Content-Type':media})
         try:
@@ -77,7 +97,18 @@ class Bot:
             button['url'] = self.share_url
         return {'inline_keyboard':[[button]]}
 
-    def video(self, chat):
+    def greeting(self, chat):
+        try:
+            self.api.call('sendMessage',chat_id=chat,text=CAPTION,parse_mode='HTML',
+                          reply_markup=self.keyboard(True))
+        except ApiError as err:
+            if err.code != 400 or not self.url:
+                raise
+            print('Telegram отклонил кнопку Mini App (400). Проверьте WEBAPP_URL. Отправляю запасную кнопку.',flush=True)
+            self.api.call('sendMessage',chat_id=chat,text=CAPTION,parse_mode='HTML',
+                          reply_markup={'inline_keyboard':[[{'text':'открыть','callback_data':'file'}]]})
+
+    def video(self, chat, force_file=False):
         options = dict(chat_id=chat, supports_streaming=True)
         if self.video_id:
             try:
@@ -90,11 +121,11 @@ class Bot:
         if VIDEO.is_file():
             sent = self.api.call('sendVideo', upload=VIDEO, **options)
             self.video_id = sent['video']['file_id']
-        elif self.url:
-            self.api.call('sendMessage',chat_id=chat,text=CAPTION,parse_mode='HTML',
-                          reply_markup=self.keyboard(True))
+        elif self.url and not force_file:
+            self.greeting(chat)
         else:
-            self.api.call('sendMessage',chat_id=chat,text='Видео временно недоступно.')
+            self.api.call('sendDocument',chat_id=chat,upload=offline_card(),
+                          caption='Скачай файл и открой его в браузере.')
 
     def handle(self, update):
         if 'inline_query' in update:
@@ -109,9 +140,13 @@ class Bot:
         if 'callback_query' in update:
             query = update['callback_query']
             chat = query.get('message',{}).get('chat',{})
-            self.api.call('answerCallbackQuery',callback_query_id=query['id'])
-            if query.get('data') == 'open' and chat.get('type') == 'private':
-                self.video(chat['id'])
+            try:
+                self.api.call('answerCallbackQuery',callback_query_id=query['id'])
+            except ApiError as err:
+                if err.code != 400:
+                    raise
+            if query.get('data') in ('open','file') and chat.get('type') == 'private':
+                self.video(chat['id'],force_file=query['data']=='file')
             return
         message = update.get('message',{})
         chat = message.get('chat',{})
@@ -130,8 +165,7 @@ class Bot:
         elif command == '/video' or (command=='/start' and parts[1:]==['gift'] and not self.url):
             self.video(chat_id)
         else:
-            self.api.call('sendMessage',chat_id=chat_id,text=CAPTION,parse_mode='HTML',
-                          reply_markup=self.keyboard(True))
+            self.greeting(chat_id)
 
 
 def load_env():
@@ -145,28 +179,52 @@ def load_env():
 
 def config():
     load_env()
-    token = os.getenv('BOT_TOKEN','').strip()
+    token = (os.getenv('BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOKEN') or os.getenv('API_TOKEN','')).strip()
     if not token and sys.stdin.isatty():
         token = getpass.getpass('Токен от @BotFather (ввод скрыт): ').strip()
     if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}', token):
         raise SystemExit('Укажите корректный BOT_TOKEN в файле .env или в переменной окружения.')
     url = os.getenv('WEBAPP_URL','').strip()
-    if url and (urlsplit(url).scheme!='https' or not urlsplit(url).hostname):
-        raise SystemExit('Для WEBAPP_URL нужна публичная HTTPS-ссылка на открытку.')
-    if not url and not VIDEO.is_file():
-        raise SystemExit('Добавьте flowers.mp4 рядом с bot.py или задайте WEBAPP_URL.')
+    if url:
+        try:
+            parsed=urlsplit(url)
+            if (parsed.scheme!='https' or not parsed.hostname or parsed.username or
+                    '.' not in parsed.hostname or any(c.isspace() for c in url)):
+                raise ValueError
+        except ValueError:
+            print('Некорректный WEBAPP_URL. Нужна HTTPS-ссылка. Включена отправка файла.',flush=True)
+            url=''
     return Telegram(token), url, os.getenv('MAIN_APP','0')=='1'
 
 
-def run():
+def run(file_only=False):
     api,url,main = config()
-    identity = api.call('getMe')
-    if api.call('getWebhookInfo')['url']:
-        raise SystemExit('На этом токене уже работает webhook. Используйте отдельного бота.')
+    if file_only:
+        url=''
+    print('Включён режим Mini App.' if url else 'Включена отправка файла.',flush=True)
+    while True:
+        try:
+            identity = api.call('getMe')
+            if api.call('getWebhookInfo')['url']:
+                raise SystemExit('У бота активен webhook. Отключите его перед запуском long polling.')
+            break
+        except ApiError as err:
+            if err.code!=429 and (err.code or 0)<500:
+                raise
+            print(f'{err}. Повтор подключения.',flush=True)
+            time.sleep(max(5,err.retry))
+        except (OSError,ValueError):
+            print('Не удалось подключиться к Telegram. Повтор через 5 секунд.',flush=True)
+            time.sleep(5)
     bot = Bot(api,identity['username'],url,main,identity.get('supports_inline_queries',False))
-    api.call('setMyCommands',commands=[
-        {'command':'start','description':'Открыть послание'},
-        {'command':'share','description':'Отправить открытку'}])
+    commands = [{'command':'start','description':'Открыть послание'},
+                {'command':'share','description':'Отправить открытку'}]
+    if VIDEO.is_file():
+        commands.append({'command':'video','description':'Получить видео'})
+    try:
+        api.call('setMyCommands',commands=commands)
+    except (ApiError,OSError,ValueError):
+        print('Не удалось обновить меню. Приём команд продолжается.',flush=True)
     print(f"Бот @{identity['username']} запущен. Для остановки нажмите Ctrl+C.",flush=True)
     offset = 0
     while True:
@@ -177,6 +235,9 @@ def run():
                 offset = update['update_id']+1
                 try:
                     bot.handle(update)
+                    msg = update.get('message', {})
+                    if msg.get('chat',{}).get('type')=='private' and msg.get('text'):
+                        print('Личное сообщение обработано.',flush=True)
                 except ApiError as err:
                     if err.retry:
                         time.sleep(err.retry+1)
