@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:,">
+<title>для тебя</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{margin:0;background:#000;color:#f9e5ed;font-family:system-ui,sans-serif;overflow:hidden}
+#frame{height:100vh;height:100dvh;display:grid;place-items:center;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{position:relative;width:min(100%,72vh,600px);height:100%;max-height:min(218vw,1150px);container-type:inline-size}
+canvas{position:absolute;width:100%;height:100%;inset:0;display:block}
+button,input{margin:0;border:0;background:none;cursor:pointer;color:inherit;-webkit-tap-highlight-color:transparent}
+button{padding:0;display:grid;place-items:center;min-height:42px;min-width:42px}
+button:active{opacity:.66}
+button:focus-visible,input:focus-visible{outline:2px solid #f987b4;outline-offset:2px}
+svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#controls{position:absolute;bottom:1.5cqw;left:3%;right:3%;height:12cqw;display:flex;align-items:center;gap:2cqw;color:#ecd5e1}
+#progress{appearance:none;-webkit-appearance:none;height:40px;padding:0;width:100%;min-width:0;background:linear-gradient(to right,#fa9ec1 var(--pos,0%),#38333c var(--pos,0%)) left center/100% 3px no-repeat}
+#progress::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;background:#ffc5d9;width:9px;height:9px;border-radius:50%}
+#progress::-moz-range-thumb{background:#ffc5d9;width:9px;height:9px;border-radius:50%;border:0}
+#code{position:absolute;right:5%;bottom:40cqw;width:12cqw;height:12cqw;color:#f4c4d5}
+#code.closed{bottom:14cqw}
+#cover{position:fixed;inset:0;display:grid;place-items:center;background:#000}
+#open{height:54px;min-width:176px;padding:0 34px;border-radius:16px;color:#f9f9fa;background:#1b1b1e;border:1px solid #343437;font:500 18px system-ui,sans-serif;transition:background .18s,transform .18s}
+#open:hover{background:#27272b}
+#open:active{transform:scale(.97)}
+#open:disabled{cursor:wait;opacity:.58}
+#notice{position:absolute;bottom:10%;width:100%;text-align:center;padding:0 6%;font-size:16px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="frame">
+<main>
+<canvas aria-hidden="true" aria-label="Шесть цветов раскрываются по очереди. Лепестки составлены из букв слова «соня»."></canvas>
+<button id="code" aria-label="Скрыть код" hidden><svg viewBox="0 0 24 24" hidden><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg></button>
+<div id="controls" hidden>
+<button id="play" aria-label="Пауза"><svg viewBox="0 0 24 24"><path d="M8 5V19M16 5V19" stroke-width="3.6"/></svg></button>
+<input type="range" id="progress" min="0" max="10000" value="0" aria-label="Позиция в треке">
+<button id="mute" aria-label="Выключить звук"><svg viewBox="0 0 24 24"><path d="M11 4L5 9H2V15H5L11 20ZM15 8Q19 12 15 16M18 5Q25 12 18 19"/></svg></button>
+</div>
+<div id="notice" role="status" hidden></div>
+<audio preload="auto" data-song="song.m4a" playsinline></audio>
+</main>
+</div>
+<div id="cover"><button id="open" disabled><span>открыть</span></button></div>
+<script src="bloom.js"></script>
+<script src="player.js"></script>
+</body>
+</html>
